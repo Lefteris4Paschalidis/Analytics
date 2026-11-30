@@ -23,7 +23,7 @@ from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Tabl
 
 def make_pdf(data, product_column, sales_column, date_column, summary, advice,
              product_summary, comparison_table=None, comparison_label=None,
-             comparison_metric=None):
+             comparison_metric=None, *, ranking_label=None, monthly_trend=None):
     buffer = BytesIO()
     font_candidates = [
         Path("C:/Windows/Fonts/arial.ttf"),
@@ -75,9 +75,10 @@ def make_pdf(data, product_column, sales_column, date_column, summary, advice,
     if product_column and not product_summary.empty:
         top = product_summary.head(8).sort_values("value")
         fig, ax = plt.subplots(figsize=(8, 4.4))
-        ax.barh(top["product"].astype(str), top["value"], color="#2385a5")
-        ax.set_title("Κορυφαία προϊόντα")
-        ax.set_xlabel(str(sales_column or "Επιλεγμένη μέτρηση"))
+        ax.barh(range(len(top)), top["value"], color="#2385a5")
+        ax.set_yticks(range(len(top)), labels=[chart_label(value) for value in top["product"]], parse_math=False)
+        ax.set_title("Κορυφαία προϊόντα ή ομάδες")
+        ax.set_xlabel(str(ranking_label or sales_column or "Επιλεγμένη μέτρηση"), parse_math=False)
         fig.tight_layout()
         chart = BytesIO()
         fig.savefig(chart, format="png", dpi=150, bbox_inches="tight")
@@ -89,11 +90,12 @@ def make_pdf(data, product_column, sales_column, date_column, summary, advice,
     if comparison_table is not None and not comparison_table.empty and comparison_label:
         metric = comparison_metric if comparison_metric in comparison_table.columns else None
         if metric:
-            top = comparison_table.head(8).sort_values(metric)
+            top = comparison_table.dropna(subset=[metric]).nlargest(8, metric).sort_values(metric)
             fig, ax = plt.subplots(figsize=(8, 4.0))
-            ax.barh(top[comparison_label].astype(str), top[metric], color="#5a8f62")
-            ax.set_title(f"Σύγκριση ανά {comparison_label}")
-            ax.set_xlabel(str(metric))
+            ax.barh(range(len(top)), top[metric], color="#5a8f62")
+            ax.set_yticks(range(len(top)), labels=[chart_label(value) for value in top[comparison_label]], parse_math=False)
+            ax.set_title("Σύγκριση ομάδων")
+            ax.set_xlabel(str(ranking_label or metric), parse_math=False)
             fig.tight_layout()
             chart = BytesIO()
             fig.savefig(chart, format="png", dpi=150, bbox_inches="tight")
@@ -102,23 +104,27 @@ def make_pdf(data, product_column, sales_column, date_column, summary, advice,
             story.extend([Paragraph(f"Σύγκριση ανά {escape(str(comparison_label))}", styles["ReportHeading"]),
                           Image(chart, width=165*mm, height=82*mm)])
 
-    if date_column and sales_column:
+    trend = None
+    if monthly_trend is not None:
+        trend = monthly_trend.set_index("month")["value"] if not monthly_trend.empty else None
+    elif date_column and sales_column:
         trend = data[[date_column, sales_column]].copy()
         trend[date_column] = pd.to_datetime(trend[date_column], errors="coerce")
         trend[sales_column] = pd.to_numeric(trend[sales_column], errors="coerce")
         trend = trend.dropna().set_index(date_column).resample("MS")[sales_column].sum()
-        if len(trend) > 1:
-            fig, ax = plt.subplots(figsize=(8, 3.5))
-            ax.plot(trend.index, trend.values, marker="o", color="#2385a5")
-            ax.set_title("Πωλήσεις ανά μήνα")
-            ax.tick_params(axis="x", rotation=35)
-            fig.tight_layout()
-            chart = BytesIO()
-            fig.savefig(chart, format="png", dpi=150, bbox_inches="tight")
-            plt.close(fig)
-            chart.seek(0)
-            story.extend([Paragraph("Τάση πωλήσεων", styles["ReportHeading"]),
-                          Image(chart, width=165*mm, height=75*mm)])
+    if trend is not None and not trend.empty:
+        fig, ax = plt.subplots(figsize=(8, 3.5))
+        ax.plot(trend.index, trend.values, marker="o", color="#2385a5")
+        ax.set_title("Μηνιαία τάση")
+        ax.set_ylabel(ranking_label or "Πωλήσεις", parse_math=False)
+        ax.tick_params(axis="x", rotation=35)
+        fig.tight_layout()
+        chart = BytesIO()
+        fig.savefig(chart, format="png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        chart.seek(0)
+        story.extend([Paragraph("Μηνιαία τάση", styles["ReportHeading"]),
+                      Image(chart, width=165*mm, height=75*mm)])
 
     story.extend([
         Spacer(1, 3*mm),
@@ -127,3 +133,8 @@ def make_pdf(data, product_column, sales_column, date_column, summary, advice,
     doc.build(story)
     buffer.seek(0)
     return buffer.getvalue()
+
+
+def chart_label(value, limit=34):
+    label = " ".join(str(value).split())
+    return label if len(label) <= limit else label[:limit - 1] + "…"
