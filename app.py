@@ -82,8 +82,6 @@ def pie_chart(summary, counts, measure):
 
     shares = positive.head(8).copy()
     title = f"<b>{title}</b>"
-    if len(shares) < len(positive):
-        title += "<br><sup>Ποσοστά μεταξύ των 8 προϊόντων ή ομάδων που εμφανίζονται</sup>"
     total = shares["value"].sum()
     short = [short_label(label, 28) for label in shares["product"]]
     shares["display"] = [
@@ -104,10 +102,7 @@ def pie_chart(summary, counts, measure):
         legend=dict(orientation="h", yanchor="top", y=-.02, xanchor="center", x=.5,
                     font=dict(size=16), itemclick=False, itemdoubleclick=False),
     )
-    figure = style_chart(figure, 610, bottom=100)
-    if len(shares) < len(positive):
-        figure.update_layout(margin_t=95)
-    return figure
+    return style_chart(figure, 610, bottom=100)
 
 
 def line_chart(timeline, measure, axis):
